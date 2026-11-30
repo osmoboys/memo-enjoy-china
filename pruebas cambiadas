@@ -1,0 +1,1871 @@
+from whalesbot import *
+inicializar()
+
+izq = 0
+der = 1
+
+# =======================
+# PARAMETROS AJUSTABLES
+# =======================
+VEL = 80          # velocidad de crucero
+NEGRO = 1800
+BLANCO = 500
+
+KP = 7            # fuerza de correccion
+ZONA = 0.0        # zona muerta
+MAXCORR = 10       # diferencia maxima entre ruedas
+RECUP = 15        # correccion para recuperar linea perdida
+PERDIDA = 0.3     # umbral de linea perdida
+INTER_UMBRAL = 0.8  # lectura para considerar negro en interseccion
+
+TRIMF = 0.0       # ajuste de balance de velocidad
+MINVEL = 10       # velocidad minima
+RAMPA = 1         # incremento de velocidad por ciclo
+
+# --- Bloque de intersecciones ---
+VEL_CRUCE = 10    # velocidad al cruzar interseccion
+
+# --- Freno activo ---
+FRENO_FUERZA = 100
+FRENO_TIEMPO = 0.0
+
+vel_actual = 15
+ultima = 0
+vio_izq = 0
+vio_der = 0
+
+# =======================
+# FUNCIONES DE APOYO Y CONTROL
+# =======================
+def inicializar():
+  patrol_integrated_initialization(A,100,B,-100)
+
+def calibrar():
+    patrol_single_initialization(A, 100, B, -100, P1, P2, P3, P4, P5)
+    patrol_ambient_detection()
+
+def parar():
+    set_motor(A, -FRENO_FUERZA)
+    set_motor(B, FRENO_FUERZA)
+    wait(FRENO_TIEMPO)
+    off_motor(MotorAll)
+
+def linea(vel, tiempo):
+    inicializar()
+    patrol_time(vel, tiempo)
+
+def interizq():
+    patrol_road(intersection_left, 40, 0.15)
+
+def interder():
+    patrol_road(intersection_right, 40, 0.15)
+
+def inter_editable(ciclos,direccion,vel,cruce):
+    for i0 in range(ciclos):
+        if direccion == izq:
+            patrol_road(intersection_left,vel,cruce)
+        elif direccion == der:
+            patrol_road(intersection_right,vel,cruce)
+
+def atras_tiempo(vel, tiempo):
+    set_dual_motor_time(A, -vel, B, vel, tiempo)
+
+def atras_grados(vel, grados):
+    set_dual_motor_angle(A, -vel, B, vel, grados)
+
+def adelante_tiempo(vel, tiempo):
+    set_dual_motor_time(A, vel, B, -vel, tiempo)
+
+def adelante_grados(vel, grados):
+    set_dual_motor_angle(A, vel, B, -vel, grados)
+
+def base():
+    acelerador(1800,100,1800,100)
+
+def vuelta_izq():
+    wait(0.2)
+    start_motor_time(-40, 40, 0.10)
+    patrol_turn(turn_right, -30, 30)
+
+def vuelta_der():
+    wait(0.2)
+    start_motor_time(40, -40, 0.1)#0.06
+    patrol_turn(turn_center, 40, -40)
+
+def choque(x,y):
+    patrol_time(20, x)
+    patrol_time(10, y)
+
+def garra1(x, y):
+    set_motor_angle(C, x, y)
+
+def garra1t(x, y):
+    set_motor_time(C, x, y)
+   
+def garra2t(x, y):
+    set_motor_time(D, x, y)
+    
+def garra_encoder1(velocidad, encoder_objetivo):
+    reset_motor_encoder(C)
+    set_motor(C, velocidad)
+    while math_abs(motor_encoder(C)) < math_abs(encoder_objetivo):
+        wait(0.01)
+    off_motor(C)  
+   
+def garra_encoder2(velocidad, encoder_objetivo):
+    posicion_inicial = motor_encoder(D)
+    objetivo = posicion_inicial + encoder_objetivo
+
+    if encoder_objetivo > 0:
+        set_motor(D, velocidad)
+
+        while motor_encoder(D) < objetivo:
+            wait(0.01)
+
+    elif encoder_objetivo < 0:
+        set_motor(D, velocidad)
+
+        while motor_encoder(D) > objetivo:
+            wait(0.01)
+
+    off_motor(D)
+    
+
+def avanzar_encoder(velocidad, encoder_objetivo):
+    reset_motor_encoder(A)
+    reset_motor_encoder(B)
+    set_motor(A, velocidad)
+    set_motor(B, -velocidad)
+    while (math_abs(motor_encoder(A)) + math_abs(motor_encoder(B))) / 2 < math_abs(encoder_objetivo):
+        wait(0.01)
+    off_motor(MotorAll)
+
+def atras_encoder(velocidad, encoder_objetivo):
+    reset_motor_encoder(A)
+    reset_motor_encoder(B)
+    set_motor(A, -velocidad)
+    set_motor(B, velocidad)
+    while (math_abs(motor_encoder(A)) + math_abs(motor_encoder(B))) / 2 < math_abs(encoder_objetivo):
+        wait(0.01)
+    off_motor(MotorAll)
+    
+def giro_der_encoder(velocidad, encoder_objetivo):
+    reset_motor_encoder(A)
+    reset_motor_encoder(B)
+    set_motor(A, velocidad)
+    set_motor(B, velocidad)
+    while (math_abs(motor_encoder(A)) + math_abs(motor_encoder(B))) / 2 < math_abs(encoder_objetivo):
+        wait(0.01)
+    off_motor(MotorAll)
+
+def giro_izq_encoder(velocidad, encoder_objetivo):
+    reset_motor_encoder(A)
+    reset_motor_encoder(B)
+    set_motor(A, -velocidad)
+    set_motor(B, -velocidad)
+    while (math_abs(motor_encoder(A)) + math_abs(motor_encoder(B))) / 2 < math_abs(encoder_objetivo):
+        wait(0.01)
+    off_motor(MotorAll)
+    
+def giro_izq(vel, z):
+    set_dual_motor_angle(A, -vel, B, -vel, z)
+
+def giro_der(vel, z):
+    set_dual_motor_angle(A, vel, vel, der, z)
+    
+def movimiento_grados(vel_a,vel_b,angle):
+    set_dual_motor_angle(A,vel_a,B,-vel_b,angle)
+
+def movimiento_encoder(vel_a, encoder_a, vel_b, encoder_b):
+    mot_A = vel_a
+    mot_B = -vel_b
+
+    if mot_A > 100: mot_A = 100
+    if mot_A < -100: mot_A = -100
+    if mot_B > 100: mot_B = 100
+    if mot_B < -100: mot_B = -100
+
+    reset_motor_encoder(A)
+    reset_motor_encoder(B)
+
+    listo_a = 0
+    listo_b = 0
+    if vel_a == 0 or encoder_a == 0:
+        listo_a = 1
+    if vel_b == 0 or encoder_b == 0:
+        listo_b = 1
+
+    while listo_a == 0 or listo_b == 0:
+        if listo_a == 0:
+            if math_abs(motor_encoder(A)) < math_abs(encoder_a):
+                set_motor(A, mot_A)
+            else:
+                set_motor(A, 0)
+                listo_a = 1
+
+        if listo_b == 0:
+            if math_abs(motor_encoder(B)) < math_abs(encoder_b):
+                set_motor(B, mot_B)
+            else:
+                set_motor(B, 0)
+                listo_b = 1
+
+        wait(0.01)
+
+    off_motor(MotorAll)
+
+
+# =======================
+# FUNCIONES MULTITAREA
+# =======================
+
+
+def juguete2(vel_izq, vel_der, tiempo_robot, vel_garra2, grados_garra2):
+    ciclos_robot = int(tiempo_robot / 0.01)
+
+    mot_A = vel_izq
+    mot_B = -vel_der
+
+    if mot_A > 100: mot_A = 100
+    if mot_A < -100: mot_A = -100
+    if mot_B > 100: mot_B = 100
+    if mot_B < -100: mot_B = -100
+
+    if vel_garra2 != 0 and grados_garra2 > 0:
+        set_motor_angle(D, vel_garra2, grados_garra2)
+
+    for i in range(ciclos_robot):
+        if vel_izq != 0 or vel_der != 0:
+            set_motor(A, mot_A)
+            set_motor(B, mot_B)
+        else:
+            set_motor(A, 0)
+            set_motor(B, 0)
+
+        wait(0.01)
+
+    parar()
+
+# =======================
+# SEGUIDORES Y SENSORES
+# =======================
+
+# =======================
+# ACELERADORES Y MOVIMIENTO AVANZADO
+# =======================
+
+continuidad_a = 0.0
+continuidad_b = 0.0
+ 
+ajuste_activo1 = 0
+vel_a_ini_config = 0.0
+vel_a_fin_config = 0.0
+modo_a_config = 0
+vel_b_ini_config = 0.0
+vel_b_fin_config = 0.0
+modo_b_config = 0
+ 
+ajuste_activo2 = 0
+p_arranque_config = 0.0
+p_frenado_config = 0.0
+m_seguridad_config = 0.0
+t_ciclo_config = 0.0
+ 
+ajuste_activo3 = 0
+sensor_1_config = 0
+sensor_2_config = 0
+sensor_3_config = 0
+sensor_4_config = 0
+sensor_5_config = 0
+numero_deteccion_config = 0
+ 
+def ajuste_de_continuidad(vel_a_ini, vel_a_fin, modo_a, vel_b_ini, vel_b_fin, modo_b): #1.0.0
+ 
+    ajuste_activo1 = 1
+    
+    vel_a_ini_config = vel_a_ini
+    vel_a_fin_config = vel_a_fin
+    modo_a_config = modo_a
+    vel_b_ini_config = vel_b_ini
+    vel_b_fin_config = vel_b_fin
+    modo_b_config = modo_b
+ 
+def ajuste_interno_para_aceleradores(p_arranque, p_frenado, m_seguridad, t_ciclo): #1.0.0
+ 
+    ajuste_activo2 = 1
+    
+    p_arranque_config = p_arranque
+    p_frenado_config = p_frenado
+    m_seguridad_config = m_seguridad
+    t_ciclo_config = t_ciclo
+ 
+ 
+def acelerador_por_deteccion(sensores, numero_deteccion): #1.0.0
+ 
+    ajuste_activo3 = 1
+ 
+    sensores_aux = sensores
+    sensor_1 = 0
+    sensor_2 = 0
+    sensor_3 = 0
+    sensor_4 = 0
+    sensor_5 = 0
+ 
+    while sensores_aux > 0:
+ 
+        sensor = sensores_aux - (int(sensores_aux / 10) * 10)
+        sensores_aux = int(sensores_aux / 10)
+ 
+        if sensor == 1:
+            sensor_1 = 1
+        elif sensor == 2:
+            sensor_2 = 1
+        elif sensor == 3:
+            sensor_3 = 1
+        elif sensor == 4:
+            sensor_4 = 1
+        elif sensor == 5:
+            sensor_5 = 1
+ 
+    sensor_1_config = sensor_1
+    sensor_2_config = sensor_2
+    sensor_3_config = sensor_3
+    sensor_4_config = sensor_4
+    sensor_5_config = sensor_5
+    numero_deteccion_config = numero_deteccion
+ 
+ 
+def acelerador(encoder_a, velocidad_a, encoder_b, velocidad_b): #3.0.0
+
+#________AJUSTES Y CALIBRACION_________
+
+    ajuste_A = 1.0
+    ajuste_B = 1.0
+
+    potencia_de_frenado = 2.0
+    potencia_de_arranque = 1.0
+    margen_seguridad = 1.03
+    tiempo_por_ciclo = 0.005
+
+    tipo_de_sensor = 1 # 1=integrado 2=individual
+    #______________________________________
+
+    reset_motor_encoder(A)
+    reset_motor_encoder(B)
+
+    bloqueo_a = 0
+    bloqueo_b = 0
+    terminado_a = 0
+    terminado_b = 0
+    vel_izq = 0.0
+    vel_der = 0.0
+    motor_a = 1
+    motor_b = 1
+    vel_final_a = 0.0
+    vel_final_b = 0.0
+    modo_a = 1
+    modo_b = 1
+
+    if ajuste_activo1 == 1:
+        vel_izq = vel_a_ini_config
+        vel_der = vel_b_ini_config
+        vel_final_a = vel_a_fin_config
+        vel_final_b = vel_b_fin_config
+        modo_a = modo_a_config
+        modo_b = modo_b_config
+
+    if ajuste_activo2 == 1:
+        if p_arranque_config > 0:
+            potencia_de_arranque = p_arranque_config
+        if p_frenado_config > 0:
+            potencia_de_frenado = p_frenado_config
+        if m_seguridad_config > 0:
+            margen_seguridad = m_seguridad_config
+        if t_ciclo_config > 0:
+            tiempo_por_ciclo = t_ciclo_config
+
+    diferencial_a = ((math_abs(velocidad_a) / 100) / tiempo_por_ciclo) * potencia_de_arranque
+    diferencial_b = ((math_abs(velocidad_b) / 100) / tiempo_por_ciclo) * potencia_de_arranque
+    decel_por_seg_a = (potencia_de_frenado / tiempo_por_ciclo) * (math_abs(velocidad_a) / 100)
+    decel_por_seg_b = (potencia_de_frenado / tiempo_por_ciclo) * (math_abs(velocidad_b) / 100)
+
+    direccion_a = 1
+    if velocidad_a < 0:
+        direccion_a = -1
+
+    direccion_b = 1
+    if velocidad_b < 0:
+        direccion_b = -1
+
+    constante_aceleracion = ((523800 * tiempo_por_ciclo - 280.4) / 10000) / potencia_de_arranque
+    constante_frenado = ((512400 * tiempo_por_ciclo + 340.8) / 9600) / potencia_de_frenado
+
+    target_a = 0.0
+    if ajuste_activo1 == 1:
+        target_a = vel_final_a
+
+    target_b = 0.0
+    if ajuste_activo1 == 1:
+        target_b = vel_final_b
+
+    deteccion_activa = 0
+    if ajuste_activo3 == 1:
+        deteccion_activa = 1
+
+    sensor_1 = 0
+    sensor_2 = 0
+    sensor_3 = 0
+    sensor_4 = 0
+    sensor_5 = 0
+    contador_deteccion = 0
+    deteccion_final = 0
+
+    tiempo_detectando_negro = 0.0
+    tiempo_minimo_deteccion = 0.01
+    esperando_liberacion = 0
+
+    deteccion_minima = 50
+    if tipo_de_sensor == 2:
+        deteccion_minima = 1000
+
+    usar_encoder_a = 1
+    usar_encoder_b = 1
+
+    if deteccion_activa == 1:
+        if math_abs(encoder_a) == 0:
+            usar_encoder_a = 0
+        if math_abs(encoder_b) == 0:
+            usar_encoder_b = 0
+
+    k_frenado = constante_frenado * margen_seguridad
+    denominador_v = constante_aceleracion + k_frenado
+
+    vel_para_frenado_a = 0.0
+    umbral_frenado_a = 0.0
+    target_a_frenado = 0.0
+
+    vel_para_frenado_b = 0.0
+    umbral_frenado_b = 0.0
+    target_b_frenado = 0.0
+
+    if modo_a == 0:
+        vel_para_frenado_a = math_abs(velocidad_a)
+
+    else:
+        target_a_frenado = target_a
+
+        if target_a_frenado < 20:
+            target_a_frenado = 20
+
+        if usar_encoder_a == 0:
+            vel_para_frenado_a = math_abs(velocidad_a)
+
+        else:
+            numerador_a = math_abs(encoder_a) + (constante_aceleracion * vel_izq * vel_izq) + (k_frenado * target_a_frenado * target_a_frenado)
+            vel_max_alcanzable_a = math_sqrt(numerador_a / denominador_v)
+            vel_para_frenado_a = math_abs(velocidad_a)
+
+            if vel_max_alcanzable_a < vel_para_frenado_a:
+                vel_para_frenado_a = vel_max_alcanzable_a
+
+            distancia_frenado_a = k_frenado * ((vel_para_frenado_a * vel_para_frenado_a) - (target_a_frenado * target_a_frenado))
+            umbral_frenado_a = math_abs(encoder_a) - distancia_frenado_a
+
+    if modo_b == 0:
+        vel_para_frenado_b = math_abs(velocidad_b)
+
+    else:
+        target_b_frenado = target_b
+
+        if target_b_frenado < 20:
+            target_b_frenado = 20
+
+        if usar_encoder_b == 0:
+            vel_para_frenado_b = math_abs(velocidad_b)
+
+        else:
+            numerador_b = math_abs(encoder_b) + (constante_aceleracion * vel_der * vel_der) + (k_frenado * target_b_frenado * target_b_frenado)
+            vel_max_alcanzable_b = math_sqrt(numerador_b / denominador_v)
+            vel_para_frenado_b = math_abs(velocidad_b)
+
+            if vel_max_alcanzable_b < vel_para_frenado_b:
+                vel_para_frenado_b = vel_max_alcanzable_b
+
+            distancia_frenado_b = k_frenado * ((vel_para_frenado_b * vel_para_frenado_b) - (target_b_frenado * target_b_frenado))
+            umbral_frenado_b = math_abs(encoder_b) - distancia_frenado_b
+
+    tiempo_anterior = timer()
+    dt = 0.0
+
+    while True:
+
+        tiempo_actual = timer()
+        dt = tiempo_actual - tiempo_anterior
+        tiempo_anterior = tiempo_actual
+
+        encoder_actual_a = math_abs(motor_encoder(A))
+        encoder_actual_b = math_abs(motor_encoder(B))
+
+        if ((terminado_a == 1) and (terminado_b == 1)):
+            break
+
+        if deteccion_activa == 1:
+
+            if sensor_1_config == 1:
+                if tipo_de_sensor == 1:
+                    sensor_1 = get_integrated_grayscale(1, 1)
+                else:
+                    sensor_1 = get_single_grayscale(P1)
+
+            if sensor_2_config == 1:
+                if tipo_de_sensor == 1:
+                    sensor_2 = get_integrated_grayscale(1, 2)
+                else:
+                    sensor_2 = get_single_grayscale(P2)
+
+            if sensor_3_config == 1:
+                if tipo_de_sensor == 1:
+                    sensor_3 = get_integrated_grayscale(1, 3)
+                else:
+                    sensor_3 = get_single_grayscale(P3)
+
+            if sensor_4_config == 1:
+                if tipo_de_sensor == 1:
+                    sensor_4 = get_integrated_grayscale(1, 4)
+                else:
+                    sensor_4 = get_single_grayscale(P4)
+
+            if sensor_5_config == 1:
+                if tipo_de_sensor == 1:
+                    sensor_5 = get_integrated_grayscale(1, 5)
+                else:
+                    sensor_5 = get_single_grayscale(P5)
+
+            if deteccion_final == 0:
+
+                todos_detectan = 1
+
+                if sensor_1_config == 1:
+                    if sensor_1 < deteccion_minima:
+                        todos_detectan = 0
+
+                if sensor_2_config == 1:
+                    if sensor_2 < deteccion_minima:
+                        todos_detectan = 0
+
+                if sensor_3_config == 1:
+                    if sensor_3 < deteccion_minima:
+                        todos_detectan = 0
+
+                if sensor_4_config == 1:
+                    if sensor_4 < deteccion_minima:
+                        todos_detectan = 0
+
+                if sensor_5_config == 1:
+                    if sensor_5 < deteccion_minima:
+                        todos_detectan = 0
+
+                if todos_detectan == 1:
+
+                    if esperando_liberacion == 0:
+
+                        tiempo_detectando_negro += dt
+
+                        if tiempo_detectando_negro >= tiempo_minimo_deteccion:
+                            contador_deteccion += 1
+                            tiempo_detectando_negro = 0.0
+                            esperando_liberacion = 1
+                            if contador_deteccion >= numero_deteccion_config:
+                                deteccion_final = 1
+
+                else:
+                    tiempo_detectando_negro = 0.0
+                    esperando_liberacion = 0
+
+        if deteccion_final == 1:
+            bloqueo_a = 1
+            bloqueo_b = 1
+
+        if ((vel_izq < vel_para_frenado_a) and (bloqueo_a == 0)):
+            vel_izq += diferencial_a * dt
+            if vel_izq > vel_para_frenado_a:
+                vel_izq = vel_para_frenado_a
+
+        if ((vel_der < vel_para_frenado_b) and (bloqueo_b == 0)):
+            vel_der += diferencial_b * dt
+            if vel_der > vel_para_frenado_b:
+                vel_der = vel_para_frenado_b
+
+        if modo_a == 1:
+            if (((encoder_actual_a > umbral_frenado_a) and (usar_encoder_a == 1)) or (deteccion_final == 1)) and (motor_a == 1):
+                bloqueo_a = 1
+
+                if vel_izq > target_a_frenado:
+                    vel_izq -= decel_por_seg_a * dt
+
+                if vel_izq <= target_a_frenado:
+                    vel_izq = target_a_frenado
+
+                    if deteccion_final == 1:
+                        vel_izq = target_a
+                        terminado_a = 1
+                        motor_a = 0
+
+        if modo_b == 1:
+            if (((encoder_actual_b > umbral_frenado_b) and (usar_encoder_b == 1)) or (deteccion_final == 1)) and (motor_b == 1):
+                bloqueo_b = 1
+
+                if vel_der > target_b_frenado:
+                    vel_der -= decel_por_seg_b * dt
+
+                if vel_der <= target_b_frenado:
+                    vel_der = target_b_frenado
+
+                    if deteccion_final == 1:
+                        vel_der = target_b
+                        terminado_b = 1
+                        motor_b = 0
+
+        if (deteccion_final == 1) and (modo_a == 0) and (motor_a == 1):
+            vel_izq = target_a
+            terminado_a = 1
+            motor_a = 0
+
+        if (deteccion_final == 1) and (modo_b == 0) and (motor_b == 1):
+            vel_der = target_b
+            terminado_b = 1
+            motor_b = 0
+
+        if (usar_encoder_a == 1) and (encoder_actual_a >= math_abs(encoder_a)) and (motor_a == 1):
+            terminado_a = 1
+            motor_a = 0
+
+            if modo_a == 0:
+                vel_izq = target_a
+            else:
+                if target_a < vel_izq or target_a == 0:
+                    vel_izq = target_a
+
+        if (usar_encoder_b == 1) and (encoder_actual_b >= math_abs(encoder_b)) and (motor_b == 1):
+            terminado_b = 1
+            motor_b = 0
+
+            if modo_b == 0:
+                vel_der = target_b
+            else:
+                if target_b < vel_der or target_b == 0:
+                    vel_der = target_b
+
+        if vel_izq < 0:
+            vel_izq = 0
+        elif vel_izq > 100:
+            vel_izq = 100
+
+        if vel_der < 0:
+            vel_der = 0
+        elif vel_der > 100:
+            vel_der = 100
+
+        set_motor(A,vel_izq * ajuste_A * direccion_a)
+        set_motor(B,vel_der * ajuste_B * -1 * direccion_b)
+
+    continuidad_a = vel_izq
+    continuidad_b = vel_der
+    ajuste_activo1 = 0
+    ajuste_activo2 = 0
+    ajuste_activo3 = 0
+    
+    
+continuidad = 0.0
+
+ajuste_activo4 = 0
+aj_inicio_config = 0.0
+
+def ajuste_de_inicio_en_rastreos(aj_inicio): #1.0.0
+    ajuste_activo4 = 1   
+    
+    aj_inicio_config = aj_inicio
+
+def acelerador_con_rastreo(encoder, vel_ini, vel_fin): #2.0.0
+    
+    #________AJUSTES Y CALIBRACION_________
+    ajuste_A = 1.0
+    ajuste_B = 1.0
+    ajuste_de_inicio = 60.0 #60 = robots de sensores individuales o anchos  40 = robots angostos y de barra integrada
+    ajuste_durante_recorrido = 30 # 30 = robot ancho 10 = robot angosto
+    tipo_de_sensor = 1 # 1=integrado 2=individual
+    
+    potencia_de_frenado = 2.0
+    potencia_de_arranque = 1.0
+    margen_seguridad = 1.03
+    #_______________________________________
+    
+    reset_motor_encoder(A)
+    reset_motor_encoder(B)
+    
+    valor_encoder = math_abs(encoder)
+    
+    velocidad = 0.0
+    bloqueo = 0
+    derivada = 0.0
+    valor_negro = 0.0
+    blanco = 0
+    posicion = 0.0
+    posicion_anterior = 0.0
+    correccion_maxima = 0.0
+    p2 = 0
+    p3 = 0
+    p4 = 0
+    
+    kp = 0.0
+    kd = 0.0 
+    zona_muerta = 0.01
+    
+    piso_frenado = 20
+    parar_completo = 1
+    vel = 100
+    vel = math_abs(vel)
+    
+    if math_abs(vel_ini) > vel:
+        velocidad = vel
+    else:
+        velocidad = math_abs(vel_ini)
+    
+    if vel_fin > 20:
+        piso_frenado = vel_fin
+    if vel_fin != 0:
+        parar_completo = 0
+
+    if tipo_de_sensor == 1:
+        valor_negro =  2415.0 
+        blanco = 0
+    else:
+        valor_negro = 4000.0
+        blanco = 100
+        
+    if ajuste_activo2 == 1:
+        
+        if p_arranque_config > 0:
+            potencia_de_arranque = p_arranque_config
+        if p_frenado_config > 0:
+            potencia_de_frenado = p_frenado_config
+        if m_seguridad_config > 0:
+            margen_seguridad = m_seguridad_config
+
+    if ajuste_activo4 == 1:
+        
+        if aj_inicio_config > 0:
+            ajuste_de_inicio = aj_inicio_config
+
+    constante_aceleracion = 0.39 / potencia_de_arranque
+    constante_frenado = 0.34375 / potencia_de_frenado
+
+    tasa_aceleracion = 0.0015 * potencia_de_arranque
+    tasa_frenado = 0.0015 * potencia_de_frenado
+
+    target_frenado = piso_frenado
+    if target_frenado < 20:
+        target_frenado = 20
+
+    k_frenado = constante_frenado * margen_seguridad
+    denominador_v = constante_aceleracion + k_frenado
+
+    numerador = valor_encoder + (constante_aceleracion * velocidad * velocidad) + (k_frenado * target_frenado * target_frenado)
+    vel_max_alcanzable = math_sqrt(numerador / denominador_v)
+    vel_para_frenado = vel
+    if vel_max_alcanzable < vel_para_frenado:
+        vel_para_frenado = vel_max_alcanzable
+
+    distancia_frenado = k_frenado * ((vel_para_frenado * vel_para_frenado) - (target_frenado * target_frenado))
+    umbral_frenado = valor_encoder - distancia_frenado
+
+    tiempo_anterior = timer()
+    dt = 0.0
+    
+    while True:
+        
+        tiempo_actual = timer()
+        dt = tiempo_actual - tiempo_anterior
+        tiempo_anterior = tiempo_actual
+
+        encoder_a = math_abs(motor_encoder(A))
+        encoder_b = math_abs(motor_encoder(B))
+        
+        if tipo_de_sensor == 1:
+            p2 = get_integrated_grayscale(1, 2)
+            p3 = get_integrated_grayscale(1, 3)
+            p4 = get_integrated_grayscale(1, 4)
+        else: 
+            p2 = get_single_grayscale(P2)
+            p3 = get_single_grayscale(P3)
+            p4 = get_single_grayscale(P4)
+
+        
+        if velocidad < vel_para_frenado and bloqueo == 0:
+            velocidad += tasa_aceleracion
+            if velocidad > vel_para_frenado:
+                velocidad = vel_para_frenado
+        
+        if (encoder_a > umbral_frenado or encoder_b > umbral_frenado) and bloqueo == 0:
+            bloqueo = 1
+        
+        if bloqueo == 1 and velocidad > target_frenado:
+            velocidad -= tasa_frenado
+            if velocidad < target_frenado:
+                velocidad = target_frenado
+
+        if encoder_a >= valor_encoder or encoder_b >= valor_encoder:
+            if parar_completo == 1:
+                off_motor(MotorAll)
+            break
+       
+        if bloqueo == 0:
+
+            kp = ajuste_de_inicio - (velocidad * 0.75) 
+
+            if kp < 12.5:
+                kp = 12.5
+
+            kd = kp * 2
+
+            correccion_maxima = ajuste_de_inicio - (velocidad * 0.42)
+
+            if correccion_maxima < ajuste_durante_recorrido: 
+                correccion_maxima = ajuste_durante_recorrido
+
+        else:
+
+            kp = 12.5 
+            kd = 25 
+            correccion_maxima = ajuste_durante_recorrido
+
+        n2 = ((p2 - blanco) * 100) / (valor_negro - blanco)
+        n3 = ((p3 - blanco) * 100) / (valor_negro - blanco)
+        n4 = ((p4 - blanco) * 100) / (valor_negro - blanco)
+
+        if n2 < 0:
+            n2 = 0
+        elif n2 > 100:
+            n2 = 100
+
+        if n3 < 0:
+            n3 = 0
+        elif n3 > 100:
+            n3 = 100
+
+        if n4 < 0:
+            n4 = 0
+        elif n4 > 100:
+            n4 = 100
+
+        suma = n2 + n3 + n4
+
+        if suma > 0:
+            posicion = (n4 - n2) / suma
+            
+        if math_abs(posicion) < zona_muerta:
+            posicion = 0
+            
+        if dt > 0:
+            derivada = (posicion - posicion_anterior) / dt
+        else:
+            derivada = 0
+
+        correccion = (kp * posicion) + (kd * derivada)
+        posicion_anterior = posicion
+
+        if correccion > correccion_maxima:
+            correccion = correccion_maxima
+        elif correccion < -correccion_maxima:
+            correccion = -correccion_maxima
+
+        vel_izq = velocidad + correccion
+        vel_der = velocidad - correccion
+
+        if vel_izq < 0:
+            vel_izq = 0
+        elif vel_izq > 100:
+            vel_izq = 100
+
+        if vel_der < 0:
+            vel_der = 0
+        elif vel_der > 100:
+            vel_der = 100
+
+
+        set_motor(A, (vel_izq * ajuste_A))
+        set_motor(B, (-vel_der * ajuste_B))
+        
+    continuidad = velocidad
+    ajuste_activo2 = 0
+    ajuste_activo4 = 0
+
+def acelerador_por_intersecciones( int_izq, int_der, vel_ini, vel_fin, modo_de_frenado): #1.0.1
+    
+    #________AJUSTES Y CALIBRACION_________
+    vel = 70.0
+    ajuste_A = 1.0
+    ajuste_B = 1.0
+    ajuste_de_inicio = 40 #60 = robots de sensores individuales o anchos  40 = robots angostos y de barra integrada
+    ajuste_durante_recorrido = 10 # 30 = robot ancho 10 = robot angosto
+    tipo_de_sensor = 1 # 1=integrado 2=individual
+    
+    potencia_de_frenado = 60.0
+    potencia_de_arranque = 1.0
+    margen_seguridad = 0
+    #_______________________________________
+    
+    velocidad = 0.0
+    bloqueo = 0
+    piso_frenado = 20
+    parar_completo = 1
+    deteccion_minima = 0
+    
+    derivada = 0.0
+    valor_negro = 0.0
+    blanco = 0.0
+    posicion = 0.0
+    posicion_anterior = 0.0
+    correccion_maxima = 0.0
+    kp = 0.0
+    kd = 0.0
+    zona_muerta = 0.01
+    
+    p2 = 0
+    p3 = 0
+    p4 = 0
+    p2_final = 0
+    p4_final = 0
+    canal_1 = 0
+    canal_5 = 0
+    
+    contador_izq = 1
+    contador_der = 1
+    detectando_izq = 0
+    detectando_der = 0
+    ultima_interseccion_detectada = 0
+    
+    vel = math_abs(vel)
+    
+    if math_abs(vel_ini) > vel:
+        velocidad = vel
+    else:
+        velocidad = math_abs(vel_ini)
+    
+    if int_izq == 0 and int_der == 0:
+        bloqueo = 1
+    
+    if vel_fin > 20:
+        piso_frenado = vel_fin
+    if vel_fin != 0:
+        parar_completo = 0
+    
+    if ajuste_activo2 == 1:
+        if p_arranque_config > 0:
+            potencia_de_arranque = p_arranque_config
+        if p_frenado_config > 0:
+            potencia_de_frenado = p_frenado_config
+        if m_seguridad_config > 0:
+            margen_seguridad = m_seguridad_config
+
+    if ajuste_activo4 == 1:
+        if aj_inicio_config > 0:
+            ajuste_de_inicio = aj_inicio_config
+            
+    tasa_aceleracion = 0.0015 * potencia_de_arranque
+    tasa_frenado = 0.0015 * potencia_de_frenado
+    
+    if tipo_de_sensor == 1:
+        valor_negro = 2400.0
+        blanco = 0
+        deteccion_minima = 1000
+    else:
+        valor_negro = 4000.0
+        blanco = 100
+        deteccion_minima = 2500 #mover este si no detecta bien
+        
+    tiempo_anterior = timer()
+    dt = 0.0
+    
+    while True:
+        
+        tiempo_actual = timer()
+        dt = tiempo_actual - tiempo_anterior
+        tiempo_anterior = tiempo_actual
+        
+        if tipo_de_sensor == 1:
+            p2 = get_integrated_grayscale(1, 2)
+            p3 = get_integrated_grayscale(1, 3)
+            p4 = get_integrated_grayscale(1, 4)
+        else:
+            p2 = get_single_grayscale(P2)
+            p3 = get_single_grayscale(P3)
+            p4 = get_single_grayscale(P4)
+        
+        
+        if ultima_interseccion_detectada == 0:
+            
+            if tipo_de_sensor == 1:
+                canal_1 = get_integrated_grayscale(1, 1)
+                canal_5 = get_integrated_grayscale(1, 5)
+            else:
+                canal_1 = get_single_grayscale(P1)
+                canal_5 = get_single_grayscale(P5)
+            
+            if int_izq > 0:
+                if canal_1 >= deteccion_minima:
+                    if detectando_izq == 0:
+                        if contador_izq == int_izq:
+                            ultima_interseccion_detectada = 1
+                            bloqueo = 1
+                        detectando_izq = 1
+                else:
+                    if detectando_izq == 1 and contador_izq < int_izq:
+                        contador_izq += 1
+                    detectando_izq = 0
+            
+            if int_der > 0:
+                if canal_5 >= deteccion_minima:
+                    if detectando_der == 0:
+                        if contador_der == int_der:
+                            ultima_interseccion_detectada = 1
+                            bloqueo = 1
+                        detectando_der = 1
+                else:
+                    if detectando_der == 1 and contador_der < int_der:
+                        contador_der += 1
+                    detectando_der = 0
+        
+        
+        if velocidad < vel and bloqueo == 0:
+            velocidad += tasa_aceleracion
+        
+        elif bloqueo == 1 and velocidad > piso_frenado:
+            velocidad -= tasa_frenado
+        
+        if (bloqueo == 1) and (modo_de_frenado == 0 or velocidad <= piso_frenado):
+            
+            if modo_de_frenado == 0:
+                velocidad = piso_frenado
+            
+            if parar_completo == 1:
+                
+                off_motor(MotorAll)
+                """
+                wait(0.08)
+                
+                if tipo_de_sensor == 1:
+                    p2_final = get_integrated_grayscale(1, 2)
+                    p4_final = get_integrated_grayscale(1, 4)
+                else:
+                    p2_final = get_single_grayscale(P2)
+                    p4_final = get_single_grayscale(P4)
+                
+                if p2_final >= deteccion_minima:
+                    start_motor_angle(-40, 40, 30)
+                elif p4_final >= deteccion_minima:
+                    start_motor_angle(40, -40, 30)
+                
+            else:
+                set_motor(A, (velocidad * ajuste_A))
+                set_motor(B, ((velocidad * ajuste_B) * -1))
+                """
+            
+            break
+        
+        
+        if bloqueo == 0:
+            
+            kp = ajuste_de_inicio - (velocidad * 0.75)
+            
+            if kp < 12.5:
+                kp = 12.5
+            
+            kd = kp * 2
+            
+            correccion_maxima = ajuste_de_inicio - (velocidad * 0.42)
+            
+            if correccion_maxima < ajuste_durante_recorrido:
+                correccion_maxima = ajuste_durante_recorrido
+        
+        else:
+            
+            kp = 12.5
+            kd = 25
+            correccion_maxima = ajuste_durante_recorrido
+        
+        n2 = ((p2 - blanco) * 100) / (valor_negro - blanco)
+        n3 = ((p3 - blanco) * 100) / (valor_negro - blanco)
+        n4 = ((p4 - blanco) * 100) / (valor_negro - blanco)
+        
+        if n2 < 0:
+            n2 = 0
+        elif n2 > 100:
+            n2 = 100
+        
+        if n3 < 0:
+            n3 = 0
+        elif n3 > 100:
+            n3 = 100
+        
+        if n4 < 0:
+            n4 = 0
+        elif n4 > 100:
+            n4 = 100
+        
+        suma = n2 + n3 + n4
+        
+        if suma > 0:
+            posicion = (n4 - n2) / suma
+        
+        if math_abs(posicion) < zona_muerta:
+            posicion = 0
+        
+        if dt > 0:
+            derivada = (posicion - posicion_anterior) / dt
+        else:
+            derivada = 0
+        
+        correccion = (kp * posicion) + (kd * derivada)
+        posicion_anterior = posicion
+        
+        if correccion > correccion_maxima:
+            correccion = correccion_maxima
+        elif correccion < -correccion_maxima:
+            correccion = -correccion_maxima
+        
+        vel_izq = velocidad + correccion
+        vel_der = velocidad - correccion
+        
+        if vel_izq < 0:
+            vel_izq = 0
+        elif vel_izq > 100:
+            vel_izq = 100
+        
+        if vel_der < 0:
+            vel_der = 0
+        elif vel_der > 100:
+            vel_der = 100
+        
+        set_motor(A, (vel_izq * ajuste_A))
+        set_motor(B, (-vel_der * ajuste_B))
+        
+    continuidad = velocidad
+    ajuste_activo2 = 0
+    ajuste_activo4 = 0
+       
+
+
+
+def acelerador_por_intersecciones_fino(interizq,interder,vel_ini,vel_fin,modo):
+    ajuste_de_inicio_en_rastreos(40)
+    acelerador_por_intersecciones(interizq,interder,vel_ini,vel_fin,modo)
+
+    
+def trayecto_intranal(a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r):
+    
+    if a == 1:
+        acelerador_por_intersecciones_fino(b,0,0,0,1)
+    elif a == 2: 
+        acelerador_por_intersecciones_fino(0,b,0,0,1)
+    if c == 1:
+        vuelta_izq()
+    elif c == 2:
+        vuelta_der()
+        
+        
+    if d == 1:
+        acelerador_por_intersecciones_fino(e,0,0,0,1)
+    elif d == 2: 
+        acelerador_por_intersecciones_fino(0,e,0,0,1)
+    if f == 1:
+        vuelta_izq()
+    elif f == 2:
+        vuelta_der()
+        
+        
+    if g == 1:
+        acelerador_por_intersecciones_fino(h,0,0,0,1)
+    elif g == 2: 
+        acelerador_por_intersecciones_fino(0,h,0,0,1)
+    if i == 1:
+        vuelta_izq()
+    elif i == 2:
+        vuelta_der()    
+        
+
+    if j == 1:
+        acelerador_por_intersecciones_fino(k,0,0,0,1)
+    elif j == 2: 
+        acelerador_por_intersecciones_fino(0,k,0,0,1)
+    if l == 1:
+        vuelta_izq()
+    elif l == 2:
+        vuelta_der()
+        
+    if l == 1:
+        acelerador_por_intersecciones_fino(m,0,0,0,1)
+    elif l == 2: 
+        acelerador_por_intersecciones_fino(0,m,0,0,1)
+    if o == 1:
+        vuelta_izq()
+    elif o == 2:
+        vuelta_der()
+        
+    if p == 1:
+        acelerador_por_intersecciones_fino(q,0,0,0,1)
+    elif p == 2: 
+        acelerador_por_intersecciones_fino(0,q,0,0,1)
+    if r == 1:
+        vuelta_izq()
+    elif r == 2:
+        vuelta_der()
+        
+        
+#______________________________________
+
+
+def prueba_cambiada1():
+    patrol_integrated_initialization(A,100,B,-100)
+    set_dual_motor_angle(A,30,B,-30,90)
+    acelerador_con_rastreo(3200,100,20)
+    patrol_time(20,2)
+    set_motor_angle(C,-50,10)
+    set_motor_time(A,-15,0.5)
+    wait(0.3)
+    set_motor_angle(C,20,214)
+    set_dual_motor_angle(A,5,B,-5,36)
+    wait(0.3)
+    set_dual_motor_angle(A,40,B,40,90)
+    set_dual_motor_angle(A,-10,B,-10,15)
+    set_motor(C,-50)
+    set_dual_motor_angle(A,10,B,10,15)
+    patrol_time(20,0.6)
+    off_motor(C)
+    move_time(move_backward,20,1.7)
+    set_dual_motor_angle(A,30,B,30,180)
+    patrol_time(20,2.7)
+    set_dual_motor_angle(A,30,B,30,180)
+    patrol_time(20,1.5)
+    move_time(move_backward,30,0.28)
+    wait(0.3)
+    set_dual_motor_angle(A,20,B,20,20)
+    set_motor_angle(C,20,210)
+    wait(0.3)
+    set_dual_motor_angle(A,10,B,10,100)
+    set_motor(C,-20)
+    set_dual_motor_angle(A,-5,B,-5,100)
+    off_motor(C)
+    patrol_time(20,0.5)
+    move_time(move_backward,20,3.4)
+    set_dual_motor_angle(A,-20,B,-20,130)
+    patrol_time(20,1.1)
+    set_dual_motor_angle(A,20,B,20,180)
+    patrol_time(20,2.2)
+    set_dual_motor_angle(A,-20,B,-20,180)
+    patrol_time(20,1.4)
+    set_dual_motor_angle(A,-20,B,-20,180)
+    patrol_time(20,2)
+    set_motor_time(B,20,0.4)
+    wait(0.3)
+    move_time(move_backward,20,0.4)
+    wait(0.3)
+    set_motor_time(A,-20,0.4)
+    set_dual_motor_time(A,20,B,-20,1.4)
+    set_motor_time(D,20,1.4)
+    move_time(move_backward,10,0.6)
+    set_motor_time(D,-20,1.4)
+    set_motor_time(A,-20,0.4)
+    move_time(move_backward,20,0.4)
+    set_motor_time(B,20,0.4)
+    patrol_time(20,1.2)
+    move_time(move_backward,20,1.6)
+    set_dual_motor_angle(A,20,B,20,150)
+def prueba_cambiada2():
+    patrol_integrated_initialization(A,100,B,-100)
+    set_dual_motor_angle(A,20,B,-20,30)
+    acelerador_con_rastreo(8700,100,0)
+    set_dual_motor_angle(A,-30,B,-30,150)
+    patrol_time(20,2.1)
+    set_dual_motor_angle(A,-30,B,-30,150)
+    patrol_time(20,2.3)
+    move_time(move_backward,20,0.72)
+    set_motor_angle(C,20,270)
+    wait(0.3)
+    set_dual_motor_angle(A,20,B,20,12)
+    wait(0.3)
+    set_motor_time(C,-30,0.8)
+    patrol_time(20,0.8)
+    set_motor(C,-50)
+    move_time(move_backward,20,0.6)
+    off_motor(C)
+    move_time(move_backward,20,0.3)
+    set_dual_motor_angle(A,30,B,30,150)
+    patrol_time(20,1.5)
+    set_dual_motor_angle(A,-30,B,-30,150)
+    patrol_time(30,3.4)
+    move_time(move_backward,10,0.4)
+    set_dual_motor_angle(A,-20,B,-20,520)
+    patrol_time(20,4.3)
+    set_dual_motor_angle(A,30,B,30,150)
+    patrol_time(20,1.7)
+    set_dual_motor_angle(A,-30,B,-30,150)
+    patrol_time(20,2.5)
+    move_time(move_backward,30,0.27)
+    wait(0.3)
+    set_dual_motor_angle(A,20,B,20,20)
+    set_motor_angle(C,20,220)
+    wait(0.3)
+    set_dual_motor_angle(A,10,B,10,100)
+    set_motor(C,-20)
+    set_dual_motor_angle(A,-5,B,-5,100)
+    off_motor(C)
+    patrol_time(20,0.5)
+    move_time(move_backward,20,0.5)
+    set_dual_motor_angle(A,-20,B,-20,150)
+    patrol_time(20,1.9)
+    set_dual_motor_angle(A,-20,B,-20,150)
+    patrol_time(20,1.3)
+    move_time(move_backward,20,0.4)
+    set_motor_angle(C,20,220)
+    wait(0.3)
+    set_dual_motor_angle(A,20,B,20,25)
+    set_motor(C,-30)
+    move_time(move_backward,20,0.4)
+    patrol_time(20,1.3)
+    off_motor(C)
+    move_time(move_backward,20,0.6)
+    set_dual_motor_angle(A,20,B,20,150)
+    patrol_time(15,2.1)
+    patrol_time(20,1.4)
+    set_motor_time(D,20,1.4)
+    set_motor_time(D,-20,1.4)
+    move_time(move_backward,20,0.8)
+    set_dual_motor_angle(A,20,B,20,110)
+    patrol_time(30,2.5)
+    set_dual_motor_angle(A,-20,B,-20,130)
+    patrol_time(20,1.5)
+    set_motor_angle(C,-50,10)
+    set_motor_time(A,-15,0.5)
+    wait(0.3)
+    set_motor_angle(C,20,210)
+    set_dual_motor_angle(A,5,B,-5,17)
+    set_dual_motor_angle(A,25,B,25,90)
+    set_dual_motor_angle(A,-10,B,-10,15)
+    set_motor(C,-50)
+    set_dual_motor_angle(A,10,B,10,15)
+    patrol_time(20,0.6)
+    off_motor(C)
+    move_time(move_backward,20,1)
+    set_dual_motor_angle(A,20,B,20,150)
+    patrol_time(25,1)
+    set_dual_motor_angle(A,-20,B,-20,150)
+    patrol_time(20,1.4)
+    move_time(move_backward,20,0.3)
+    set_motor_angle(C,40,243)
+    set_magnet(2,1)
+    wait(0.3)
+    set_motor_angle(C,-20,210)
+    move_time(move_backward,10,0.25)
+    set_dual_motor_angle(A,10,B,10,32)
+    set_motor_angle(C,10,150)
+    wait(0.3)
+    set_dual_motor_angle(A,5,B,5,5)
+    set_magnet(3,1)
+    wait(0.3)
+    set_motor_angle(C,-10,155)
+    set_magnet(2,0)
+    set_magnet(3,0)
+    set_dual_motor_angle(A,-20,B,-20,30)
+    patrol_time(20,1)
+    move_time(move_backward,20,0.23)
+    set_dual_motor_angle(A,-20,B,-20,30)
+    set_motor_angle(C,40,220)
+    set_magnet(2,1)
+    wait(0.3)
+    set_motor_angle(C,-20,210)
+    set_dual_motor_angle(A,20,B,20,50)
+    set_motor_angle(C,10,135)
+    set_magnet(3,1)
+    move_time(move_backward,20,0.5)
+    set_dual_motor_angle(A,-10,B,-10,20)
+    set_motor(C,-50)
+    patrol_time(10,2)
+    off_motor(C)
+    set_magnet(2,0)
+    set_magnet(3,0)
+def nacional_flecha_cambiada():
+    patrol_integrated_initialization(A,100,B,-100)
+    set_dual_motor_angle(A,30,B,-30,90)
+    acelerador_con_rastreo(3200,100,20)
+    patrol_time(20,2)
+    move_time(move_backward,30,0.27)
+    wait(0.3)
+    set_dual_motor_angle(A,20,B,20,20)
+    wait(0.3)
+    set_motor_angle(C,20,190)
+    wait(0.3)
+    set_dual_motor_angle(A,10,B,10,100)
+    set_motor(C,-20)
+    set_dual_motor_angle(A,-5,B,-5,100)
+    off_motor(C)
+    patrol_time(20,0.5)
+    move_time(move_backward,22,2.1)
+    set_dual_motor_angle(A,20,B,20,140)
+    acelerador(11200, 100, 7400, 100)
+    acelerador_con_rastreo(5600,0,0)
+    wait(0.3)
+    set_dual_motor_angle(A,30,B,30,180)
+    patrol_time(20,1.3)
+    set_motor_angle(C,-50,10)
+    set_motor_time(A,-15,0.5)
+    wait(0.3)
+    set_dual_motor_angle(A,5,B,-5,20)
+    set_dual_motor_angle(A,30,B,30,90)
+    set_dual_motor_angle(A,-10,B,-10,15)
+    set_motor(C,-50)
+    set_dual_motor_angle(A,10,B,10,15)
+    patrol_time(20,0.6)
+    move_time(move_backward,20,0.4)
+    set_motor_angle(C,20,220)
+    wait(0.3)
+    set_dual_motor_angle(A,10,B,10,25)
+    set_motor(C,-30)
+    move_time(move_backward,20,0.4)
+    patrol_time(20,1)
+    off_motor(C)
+    move_time(move_backward,15,0.7)
+    set_dual_motor_angle(A,-20,B,-20,130)
+    acelerador(2200,100,3000,100)
+    patrol_time(40,1.5)
+    set_motor_time(D,20,1.3)
+    set_motor_time(D,-20,1.4)
+    move_time(move_backward,20,1.5)
+    set_dual_motor_angle(A,20,B,20,160)
+    patrol_time(20,2.3)
+    patrol_time(20,0.8)
+    wait(0.3)
+    set_motor_time(D,20,1.4)
+    wait(0.3)
+    move_time(move_backward,10,0.5)
+    set_motor_time(D,-20,1.4)
+    set_dual_motor_angle(A,-20,B,-20,180)
+    patrol_time(30,2.2)
+    set_dual_motor_angle(A,-20,B,-20,100)
+    patrol_time(30,1.5)
+    patrol_integrated_initialization(A,100,B,-100)
+    move_time(move_backward,20,0.2)
+    set_motor_angle(C,40,243)
+    set_magnet(2,1)
+    wait(0.3)
+    set_motor_angle(C,-20,210)
+    move_time(move_backward,10,0.25)
+    set_dual_motor_angle(A,10,B,10,30)
+    set_motor_angle(C,10,155)
+    set_dual_motor_angle(A,5,B,5,5)
+    wait(0.3)
+    set_magnet(3,1)
+    wait(0.3)
+    set_motor_angle(C,-10,155)
+    set_magnet(2,0)
+    set_magnet(3,0)
+    set_dual_motor_angle(A,-20,B,-20,30)
+    patrol_time(20,1)
+    move_time(move_backward,20,0.23)
+    set_dual_motor_angle(A,-20,B,-20,30)
+    set_motor_angle(C,40,220)
+    set_magnet(2,1)
+    wait(0.3)
+    set_motor_angle(C,-20,210)
+    set_dual_motor_angle(A,20,B,20,50)
+    set_motor_angle(C,10,135)
+    set_magnet(3,1)
+    move_time(move_backward,20,0.5)
+    set_dual_motor_angle(A,-10,B,-10,20)
+    set_motor(C,-50)
+    patrol_time(10,2)
+    off_motor(C)
+    set_magnet(2,0)
+    set_magnet(3,0)
+    move_time(move_backward,20,0.8)
+    set_dual_motor_angle(A,20,B,20,190)
+    patrol_time(30,2.8)
+    set_motor_time(A,-20,1.1)
+    patrol_time(15,1.3)
+    move_time(move_backward,20,0.72)
+    set_motor_angle(C,30,280)
+    wait(0.3)
+    set_dual_motor_angle(A,20,B,20,17)
+    wait(0.3)
+    set_motor_time(C,-60,0.8)
+    patrol_time(20,0.8)
+    set_motor(C,-50)
+    move_time(move_backward,20,0.6)
+    off_motor(C)
+    set_dual_motor_angle(A,20,B,20,190)
+    wait(0.3)
+    patrol_time(10,1.2)
+    wait(0.3)
+    set_dual_motor_angle(A,20,B,20,130)
+    acelerador(10000,100,12400,100)
+    acelerador(8000,100,8000,100)
+def prueba_cambiada3():
+    base()
+    trayecto_intranal(1,2,1,1,1,1,2,1,2,1,1,1,1,1,1,0,0,0)
+    patrol_time(20,1.3)
+    move_time(move_backward,20,0.65)
+    set_motor_angle(C,30,280)
+    wait(0.3)
+    set_dual_motor_angle(A,20,B,20,20)
+    wait(0.3)
+    set_motor_time(C,-30,0.8)
+    patrol_time(20,0.8)
+    set_motor(C,-20)
+    move_time(move_backward,20,0.6)
+    off_motor(C)
+    set_dual_motor_angle(A,20,B,20,520)
+    patrol_time(20,0.6)
+    set_dual_motor_angle(A,20,B,20,200)
+    trayecto_intranal(2,2,2,1,1,1,2,1,2,0,0,0,0,0,0,0,0,0)
+    patrol_time(20,0.7)
+    set_motor_angle(C,20,240)
+    move_time(move_backward,23,0.6)
+    set_motor(C,-40)
+    patrol_time(30,1)
+    off_motor(C)
+    move_time(move_backward,20,1)
+    set_dual_motor_angle(A,20,B,20,520)
+    patrol_time(20,1.2)
+    set_motor_time(D,20,1.4)
+    wait(0.3)
+    move_time(move_backward,10,0.5)
+    set_motor_time(D,-20,1.5)
+    move_time(move_backward,20,1.5)
+    set_dual_motor_angle(A,20,B,20,160)
+    patrol_time(20,2.3)
+    set_motor_time(D,20,1.4)
+    set_motor_time(D,-20,1.4)
+    move_time(move_backward,20,0.8)
+    set_dual_motor_angle(A,20,B,20,520)
+    patrol_time(20,0.4)
+    trayecto_intranal(1,2,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0)
+    patrol_time(20,0.5)
+    move_time(move_backward,30,0.27)
+    wait(0.3)
+    set_dual_motor_angle(A,20,B,20,30)
+    wait(0.3)
+    set_motor_angle(C,20,190)
+    wait(0.3)
+    set_dual_motor_angle(A,10,B,10,100)
+    set_motor(C,-50)
+    set_dual_motor_angle(A,-30,B,-30,100)
+    off_motor(C)
+    patrol_time(20,0.5)
+    set_dual_motor_angle(A,20,B,20,520)
+    patrol_time(40,3)
+def prueba_cambiada4():
+    patrol_integrated_initialization(A,100,B,-100)
+    set_dual_motor_angle(A,30,B,-30,90)
+    acelerador_con_rastreo(3200,100,20)
+    patrol_time(20,1.5)
+    move_time(move_backward,30,0.25)
+    wait(0.3)
+    set_dual_motor_angle(A,20,B,20,30)
+    wait(0.3)
+    set_motor_angle(C,20,190)
+    wait(0.3)
+    set_dual_motor_angle(A,10,B,10,100)
+    set_motor(C,-50)
+    set_dual_motor_angle(A,-30,B,-30,100)
+    off_motor(C)
+    patrol_time(20,0.5)
+    move_time(move_backward,20,0.3)
+    set_dual_motor_angle(A,20,B,20,520)
+    trayecto_intranal(1,1,1,1,1,1,2,1,2,0,0,0,0,0,0,0,0,0)
+    patrol_time(20,1.1)
+    wait(0.3)
+    set_motor_time(D,20,1.4)
+    wait(0.3)
+    move_time(move_backward,10,0.5)
+    set_motor_time(D,-20,1.4)
+    set_dual_motor_angle(A,20,B,20,520)
+    trayecto_intranal(1,1,1,2,1,2,1,1,1,0,0,0,0,0,0,0,0,0)
+    patrol_time(20,1.6)
+def prueba_cambiada4_parte2():
+    patrol_integrated_initialization(A,100,B,-100)
+    base()
+    trayecto_intranal(1,1,1,2,1,2,2,2,2,0,0,0,0,0,0,0,0,0)
+    patrol_time(20,0.4)
+    set_motor_time(D,20,1.3)
+    set_motor_time(D,-20,1.4)
+    move_time(move_backward,20,0.5)
+    set_dual_motor_angle(A,20,B,20,520)
+    patrol_time(20,2.5)
+    set_motor_angle(C,20,220)
+    wait(0.3)
+    set_dual_motor_angle(A,10,B,10,25)
+    set_motor(C,-30)
+    move_time(move_backward,20,0.4)
+    patrol_time(20,1)
+    off_motor(C)
+    move_time(move_backward,20,1.5)
+    set_dual_motor_angle(A,20,B,20,160)
+    patrol_time(20,3)
+    move_time(move_backward,20,0.72)
+    set_motor_angle(C,30,280)
+    wait(0.3)
+    set_dual_motor_angle(A,20,B,20,15)
+    wait(0.3)
+    set_motor_time(C,-60,0.8)
+    patrol_time(20,0.8)
+    set_motor(C,-50)
+    move_time(move_backward,20,0.6)
+    off_motor(C)
+    move_time(move_backward,10,0.6)
+    set_dual_motor_angle(A,-20,B,-20,180)
+    patrol_time(30,1.1)
+    set_dual_motor_angle(A,-20,B,-20,100)
+    patrol_time(30,1.)
+    move_time(move_backward,20,0.22)
+    set_motor_angle(C,40,245)
+    set_dual_motor_angle(A,6,B,6,13)
+    wait(0.3)
+    set_magnet(2,1)
+    wait(0.4)
+    set_motor_angle(C,-20,210)
+    move_time(move_backward,10,0.25)
+    set_dual_motor_angle(A,10,B,10,18)
+    set_motor_angle(C,10,158)
+    set_dual_motor_angle(A,5,B,5,10)
+    wait(0.3)
+    set_magnet(3,1)
+    wait(0.3)
+    set_motor_angle(C,-10,155)
+    set_magnet(2,0)
+    set_magnet(3,0)
+    set_dual_motor_angle(A,-20,B,-20,30)
+    patrol_time(20,1)
+    move_time(move_backward,20,0.23)
+    set_dual_motor_angle(A,-20,B,-20,18)
+    set_motor_angle(C,40,220)
+    set_magnet(2,1)
+    wait(0.3)
+    set_motor_angle(C,-15,210)
+    set_dual_motor_angle(A,20,B,20,50)
+    set_motor_angle(C,10,135)
+    set_magnet(3,1)
+    move_time(move_backward,20,0.5)
+    set_dual_motor_angle(A,-10,B,-10,20)
+    set_motor(C,-50)
+    patrol_time(10,2)
+    off_motor(C)
+    set_magnet(2,0)
+    set_magnet(3,0)
+    move_time(move_backward,20,0.6)
+    set_dual_motor_angle(A,20,B,20,190)
+    patrol_time(30,1.1)
+    set_dual_motor_angle(A,20,B,20,190)
+    trayecto_intranal(1,3,1,2,1,2,0,0,0,0,0,0,0,0,0,0,0,0)
+    patrol_time(20,2)
+def prueba_cambiada5():     
+    patrol_integrated_initialization(A,100,B,-100)
+    move_time(move_forward,20,0.5)
+    set_dual_motor_angle(A,20,B,20,180)
+    move_time(move_forward,20,2.2)
+    set_dual_motor_angle(A,20,B,20,180)
+    patrol_time(20,1.3)
+    set_motor_angle(C,-50,10)
+    set_motor_time(A,-15,0.5)
+    wait(0.3)
+    set_motor_angle(C,20,220)
+    wait(0.3)
+    set_dual_motor_angle(A,5,B,-5,24)
+    wait(0.3)
+    set_dual_motor_angle(A,30,B,30,90)
+    set_dual_motor_angle(A,-10,B,-10,15)
+    set_motor(C,-50)
+    set_dual_motor_angle(A,10,B,10,15)
+    patrol_time(20,0.6)
+    off_motor(C)
+    move_time(move_backward,20,0.6)
+    set_dual_motor_angle(A,-20,B,-20,200)
+    move_time(move_forward,20,1.3)
+    set_dual_motor_angle(A,20,B,20,180)
+    patrol_time(20,0.9)
+    set_dual_motor_angle(A,-20,B,-20,180)
+    patrol_time(20,1)
+    move_time(move_backward,20,0.71)
+    set_motor_angle(C,30,280)
+    wait(0.3)
+    set_dual_motor_angle(A,20,B,20,13)
+    wait(0.3)
+    set_motor_time(C,-60,0.8)
+    patrol_time(20,1)
+    set_motor(C,-30)
+    move_time(move_backward,20,0.7)
+    off_motor(C)
+    set_dual_motor_angle(A,-20,B,-20,180)
+    patrol_time(20,0.5)
+    trayecto_intranal(2,1,2,1,1,1,1,1,1,1,3,1,0,0,0,0,0,0)
+    patrol_time(20,1.4)
+    set_motor_angle(C,50,10)
+    move_time(move_backward,20,0.22)
+    set_motor_angle(C,40,245)
+    set_dual_motor_angle(A,6,B,6,13)
+    wait(0.3)
+    set_magnet(2,1)
+    wait(0.4)
+    set_motor_angle(C,-20,210)
+    move_time(move_backward,10,0.25)
+    set_dual_motor_angle(A,10,B,10,18)
+    set_motor_angle(C,10,158)
+    set_dual_motor_angle(A,5,B,5,10)
+    wait(0.3)
+    set_magnet(3,1)
+    wait(0.3)
+    set_motor_angle(C,-10,155)
+    set_magnet(2,0)
+    set_magnet(3,0)
+    set_dual_motor_angle(A,-20,B,-20,30)
+    patrol_time(20,1)
+    move_time(move_backward,20,0.23)
+    set_dual_motor_angle(A,-20,B,-20,18)
+    set_motor_angle(C,40,220)
+    set_magnet(2,1)
+    wait(0.3)
+    set_motor_angle(C,-15,210)
+    set_dual_motor_angle(A,20,B,20,50)
+    set_motor_angle(C,10,135)
+    set_magnet(3,1)
+    move_time(move_backward,20,0.5)
+    set_dual_motor_angle(A,-10,B,-10,20)
+    set_motor(C,-50)
+    patrol_time(10,2)
+    off_motor(C)
+    set_magnet(2,0)
+    set_magnet(3,0)
+    move_time(move_backward,20,0.4)
+    set_dual_motor_angle(A,20,B,20,520)
+    trayecto_intranal(2,1,2,2,1,2,0,0,0,0,0,0,0,0,0,0,0,0)
+    patrol_time(20,1.4)
+    set_motor_time(D,20,1.3)
+    set_motor_time(D,-20,1.4)
+    move_time(move_backward,20,0.22)
+    trayecto_intranal(2,1,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
+    patrol_time(30,3)
+    set_dual_motor_angle(A,20,B,20,200)
+    patrol_time(20,1)
+    set_dual_motor_angle(A,-20,B,-20,200)
+    
+def prueba_cambiada6():
+patrol_integrated_initialization(A,100,B,-100)
+base()
+acelerador_con_rastreo(3200,100,20)
+patrol_time(20,1.5)
+set_motor_angle(C,-50,10)
+set_motor_time(A,-15,0.5)
+wait(0.3)
+set_motor_angle(C,20,220)
+wait(0.3)
+set_dual_motor_angle(A,5,B,-5,22)
+wait(0.3)
+set_dual_motor_angle(A,30,B,30,90)
+set_dual_motor_angle(A,-10,B,-10,15)
+set_motor(C,-50)
+set_dual_motor_angle(A,10,B,10,15)
+patrol_time(20,0.6)
+off_motor(C)
+move_time(move_backward,30,1)
+set_dual_motor_angle(A,20,B,20,200)
+trayecto_intranal(1,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
+patrol_time(20,0.6)
+move_time(move_backward,20,0.3)
+set_motor_angle(C,20,210)
+wait(0.3)
+move_time(move_backward,10,0.2)
+set_dual_motor_angle(A,5,B,5,8)
+wait(0.3)
+move_time(move_backward,5,1.3)
+set_motor(C,-40)
+patrol_time(20,1.3)
+off_motor(C)
+move_time(move_backward,20,1)
+set_dual_motor_angle(A,-20,B,-20,520)
+patrol_time(20,1.6)
+set_motor_time(D,20,1.4)
+set_motor_time(D,-20,1.5)
+move_time(move_backward,20,0.5)
+set_dual_motor_angle(A,-20,B,-20,210)
+move_time(move_forward,20,1)
+set_dual_motor_angle(A,-20,B,-20,210)
+trayecto_intranal(2,1,2,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0)
+patrol_time(20,0.5)
+set_motor_time(D,20,1.4)
+wait(0.3)
+move_time(move_backward,20,0.7)
+set_motor_time(D,-20,1.4)
+set_dual_motor_angle(A,-20,B,-20,520)
+patrol_time(20,2)
+move_time(move_backward,20,0.26)
+set_dual_motor_angle(A,6,B,6,12)
+wait(0.3)
+set_motor_angle(C,40,245)
+wait(0.3)
+set_magnet(2,1)
+wait(0.4)
+set_motor_angle(C,-20,210)
+move_time(move_backward,10,0.25)
+set_dual_motor_angle(A,10,B,10,19)
+set_motor_angle(C,10,158)
+set_dual_motor_angle(A,5,B,5,10)
+wait(0.3)
+set_magnet(3,1)
+wait(0.3)
+set_motor_angle(C,-10,155)
+set_magnet(2,0)
+set_magnet(3,0)
+set_dual_motor_angle(A,-20,B,-20,30)
+patrol_time(20,1)
+move_time(move_backward,20,0.23)
+set_dual_motor_angle(A,-20,B,-20,18)
+set_motor_angle(C,40,220)
+set_magnet(2,1)
+wait(0.3)
+set_motor_angle(C,-15,210)
+set_dual_motor_angle(A,20,B,20,50)
+set_motor_angle(C,10,135)
+set_magnet(3,1)
+move_time(move_backward,20,0.5)
+set_dual_motor_angle(A,-10,B,-10,20)
+set_motor(C,-50)
+patrol_time(10,2)
+off_motor(C)
+set_magnet(2,0)
+set_magnet(3,0)
+move_time(move_backward,20,1.8)
+set_dual_motor_angle(A,-10,B,-10,200)
+patrol_time(20,2.8)
+move_time(move_backward,20,0.5)
+set_motor_angle(C,20,230)
+wait(0.3)
+set_dual_motor_angle(A,14,B,14,30)
+wait(0.3)
+set_motor(C,-30)
+move_time(move_backward,20,0.4)
+patrol_time(20,1)
+off_motor(C)
+move_time(move_backward,10,0.5)
+set_dual_motor_angle(A,-20,B,-20,180)
+patrol_time(30,1.1)
+set_dual_motor_angle(A,-20,B,-20,100)
+patrol_time(20,0.6)
+move_time(move_backward,20,0.72)
+set_motor_angle(C,30,280)
+wait(0.3)
+set_dual_motor_angle(A,20,B,20,15)
+wait(0.3)
+set_motor_time(C,-40,0.8)
+patrol_time(20,0.8)
+set_motor(C,-50)
+move_time(move_backward,20,0.6)
+off_motor(C)
